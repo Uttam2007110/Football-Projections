@@ -14,11 +14,16 @@ import statsmodels.api as sm
 from patsy import dmatrix
 from scipy.stats import poisson
 from scipy.stats import skellam
+from scipy.optimize import minimize
+from scipy.special import logsumexp, softmax
 pd.options.mode.chained_assignment = None
 np.seterr(divide='ignore', invalid='ignore')
 
 path = 'C:/Users/Subramanya.Ganti/Downloads/Sports/football/whoscored'
 #path = 'C:/Users/uttam/Desktop/Sports/football/whoscored'
+
+_leagues = ['England','Spain','Germany','Italy','France','Netherlands','Turkey','Portugal','Belgium','Scotland','Russia',
+           'Germany2','England2','Brazil','USA','England3','England4','Europe','Europe2']
 
 #%% functions
 def player_stats_extract(league,season):
@@ -27,8 +32,7 @@ def player_stats_extract(league,season):
     team_stats['passesAgainst'] = (1-team_stats['possession']) * (team_stats['passTotal']/team_stats['possession'])
     
     full_player_stats = pd.read_excel(f'{path}/{league}_players.xlsx','Sheet1')
-    full_player_stats = full_player_stats.merge(team_stats[['team','season','P','shotsConcededPerGame','GA','passesAgainst']], 
-                                                on=['team','season'], how='left')
+    full_player_stats = full_player_stats.merge(team_stats[['team','season','P','shotsConcededPerGame','GA','passesAgainst']],on=['team','season'],how='left')
     
     full_player_stats['def_activity'] = full_player_stats['Shots_blocked'] + full_player_stats['clearanceTotal'] +\
                                         full_player_stats['interceptionAll'] + full_player_stats['tackleTotalAttempted']
@@ -38,27 +42,27 @@ def player_stats_extract(league,season):
     bcit_pivot = bcit_pivot.rename(columns={'def_activity': 'def_activity_team', 'passTotal':'passTotal_team'})
     
     full_player_stats = full_player_stats.merge(bcit_pivot, on=['team','season'], how='left')
-    full_player_stats['inv_raw'] = (full_player_stats['def_activity']*full_player_stats['P']*90)/\
-                                    (full_player_stats['def_activity_team']*full_player_stats['minsPlayed'])
-    full_player_stats['inv_adj'] = 1/(1+full_player_stats['inv_raw']/.055)
+    full_player_stats['inv_raw'] = (full_player_stats['def_activity']*full_player_stats['P']*90)/(full_player_stats['def_activity_team']*full_player_stats['minsPlayed'])
+    full_player_stats['inv_adj'] = 1/(1+full_player_stats['inv_raw']/.025) #check weightage, 0.55 original
     full_player_stats['sha_raw'] = full_player_stats['inv_adj']*full_player_stats['shotsConcededPerGame']*full_player_stats['minsPlayed']/90
+    
     sha_raw_pivot = full_player_stats.pivot_table(index=['team','season'],values='sha_raw',aggfunc='sum')
     sha_raw_pivot = sha_raw_pivot.reset_index()
+    
     full_player_stats = full_player_stats.merge(sha_raw_pivot, on=['team','season'], how='left')
-    full_player_stats['shotsAgainstTotal'] = full_player_stats['P']*full_player_stats['shotsConcededPerGame']*\
-                                             full_player_stats['sha_raw_x']/full_player_stats['sha_raw_y']
+    full_player_stats['shotsAgainstTotal'] = full_player_stats['P']*full_player_stats['shotsConcededPerGame']*full_player_stats['sha_raw_x']/full_player_stats['sha_raw_y']
     full_player_stats['ShA'] = 90*full_player_stats['shotsAgainstTotal']/full_player_stats['minsPlayed']
     full_player_stats['GA_player'] = full_player_stats['GA']*(full_player_stats['minsPlayed']/90)
     
-    full_player_stats['inv_rawp'] = (full_player_stats['passTotal']*full_player_stats['P']*90)/\
-                                    (full_player_stats['passTotal_team']*full_player_stats['minsPlayed'])
-    full_player_stats['inv_adjp'] = 1/(1+full_player_stats['inv_rawp']/.055)
+    full_player_stats['inv_rawp'] = (full_player_stats['passTotal']*full_player_stats['P']*90)/(full_player_stats['passTotal_team']*full_player_stats['minsPlayed'])
+    full_player_stats['inv_adjp'] = 1/(1+full_player_stats['inv_rawp']/.025) #check weightage, 0.55 original
     full_player_stats['sha_rawp'] = full_player_stats['inv_adjp']*full_player_stats['passesAgainst']*full_player_stats['minsPlayed']/(90*full_player_stats['P'])
+    
     p_sha_raw_pivot = full_player_stats.pivot_table(index=['team','season'],values='sha_rawp',aggfunc='sum')
     p_sha_raw_pivot = p_sha_raw_pivot.reset_index()
+    
     full_player_stats = full_player_stats.merge(p_sha_raw_pivot, on=['team','season'], how='left')
-    full_player_stats['passesAgainstTotal'] = full_player_stats['passesAgainst']*\
-                                             full_player_stats['sha_rawp_x']/full_player_stats['sha_rawp_y']
+    full_player_stats['passesAgainstTotal'] = full_player_stats['passesAgainst']*full_player_stats['sha_rawp_x']/full_player_stats['sha_rawp_y']
     full_player_stats['PssA'] = 90*full_player_stats['passesAgainstTotal']/full_player_stats['minsPlayed']
     
     full_player_stats['Sh'] = 90*full_player_stats['shotsTotal']/full_player_stats['minsPlayed']
@@ -82,9 +86,8 @@ def player_stats_extract(league,season):
     full_player_stats['A%'] = full_player_stats['assist_x']/(full_player_stats['assist_y']*full_player_stats['minsPlayed']/(90*full_player_stats['P']))
     full_player_stats['Save%'] = full_player_stats['saveTotal']/(full_player_stats['GA_player']+full_player_stats['saveTotal'])
     
-    full_player_stats = full_player_stats.drop(columns=['shotsConcededPerGame','def_activity','def_activity_team','inv_raw','inv_adj',
-                                                        'sha_raw_x','sha_raw_y','inv_rawp','inv_adjp','sha_rawp_x','sha_rawp_y',
-                                                        'goalTotal_y','assist_y','GA_player'])
+    full_player_stats = full_player_stats.drop(columns=['shotsConcededPerGame','def_activity','def_activity_team','inv_raw','inv_adj','sha_raw_x',
+                                                        'sha_raw_y','inv_rawp','inv_adjp','sha_rawp_x','sha_rawp_y','goalTotal_y','assist_y','GA_player'])
     #basic data cleaning
     full_player_stats['KP/P'] = full_player_stats['KP/P'].fillna(0)
     full_player_stats['aerial_win%'] = full_player_stats['aerial_win%'].fillna(0)
@@ -125,7 +128,7 @@ def stabilization_rate(full_player_stats,n):
             print(c,"yoy correlation",round(stable[f'{c}_x'].corr(stable[f'{c}_y'])**2,2))
 
 def regression_player(full_player_stats,league_strength,season):
-    target_league = 'England_1' #verify if this needs to be hardcoded
+    base_league = 'England_1' #verify if this needs to be hardcoded
     stat_list = ['age','play','MPG','ShA','Sh','Blk','YC','RC','Clr','Drb','FlsW','Fls','Int','Pss','KP','KP/P','TO%','Off','Tkl',
                  'G%','A%','Save%','dribble_win%','long_success%','short_success%','long_bias','shots_target%','shots_blocked%',
                  'tackle_success%','PssA','Head','aerial_win%']
@@ -140,7 +143,7 @@ def regression_player(full_player_stats,league_strength,season):
     #apply league strength conversions on data
     adjusted_stats = [stat for stat in stat_list if stat not in ['age']] #,'play','MPG'
     league_strength_by_row = league_strength.loc[data["label"],adjusted_stats].to_numpy()
-    target_league_strength = league_strength.loc[target_league,adjusted_stats].to_numpy()
+    target_league_strength = league_strength.loc[base_league,adjusted_stats].to_numpy()
     #always e^(from - to)
     data[adjusted_stats] = data[adjusted_stats].to_numpy() * np.exp(league_strength_by_row - target_league_strength)
     
@@ -198,16 +201,16 @@ def regression_player(full_player_stats,league_strength,season):
 
 def league_conversions(df_full,season):
     #season = 2027    
-    #df,leagues = player_stats_extract_all() #list of dataframes for each league
+    #df,leaguesc = player_stats_extract_all() #list of dataframes for each league
     
     df_full['play'] = df_full['apps']/df_full['P']
     df = []
-    leagues = df_full['label'].drop_duplicates().to_list()
-    for l in leagues:
+    leaguesc = df_full['label'].drop_duplicates().to_list()
+    for l in leaguesc:
         df.append(df_full[df_full['label']==l])
     
     combos = list(combinations(range(0,len(df)), 2))
-    all_eqn = [['category'] + leagues]
+    all_eqn = [['category'] + leaguesc]
     
     categories = ['ShA','Sh','Blk','YC','RC','Clr','Drb','FlsW','Fls','Int','Pss','KP','KP/P','TO%','Off','Tkl','Head','G%','A%','Save%',
                  'dribble_win%','long_success%','short_success%','long_bias','shots_target%','shots_blocked%',
@@ -471,9 +474,7 @@ def age_delta(age_delta_models, stat, age_x, age_y):
 
 def player_stats_extract_all(season):
     df = []; df_teams = []
-    leagues = ['England','Spain','Germany','Italy','France','Netherlands','Turkey','Portugal','Belgium','Scotland','Russia',
-               'Germany2','England2','Brazil','USA','England3','England4']
-    for l in leagues:
+    for l in _leagues:
         pl,tl = player_stats_extract(l,season)
         pl['league'] = l
         tl['league'] = l
@@ -515,8 +516,8 @@ def regression_player_full(full_player_stats,league_strength,season):
                   'G%','A%','Save%','dribble_win%','long_success%','short_success%','long_bias','shots_target%','shots_blocked%',
                   'tackle_success%','aerial_win%','PssA']
 
-    #!!!usually 8, sometimes 7
-    def best_gmm(data, min_k=1, max_k=11, max_rows=4000, patience=2, random_state=0):
+    #!!!usually 7-8, decide proper upper limit
+    def best_gmm(data, min_k=4, max_k=6, max_rows=4000, patience=2, random_state=0):
         #Choose the cluster count by BIC (linear in n) on a subsample, stopping once BIC keeps worsening
         rng = np.random.default_rng(random_state)
         sample = data[rng.choice(len(data), max_rows, replace=False)] if len(data) > max_rows else data
@@ -564,61 +565,138 @@ def regression_player_full(full_player_stats,league_strength,season):
     
     return reg_stats
 
+def europe_conversions(targetl,team_clusters):
+    """
+    Return converted rows using weighted log-ratio regression per source league.
+    Fit soft European targets by mean weighted cross-entropy, with a 0.01
+    squared penalty toward the identity map. Smooth input zeros at 1e-8
+    before taking log-ratios; softmax keeps predictions on the simplex.
+    Target-league rows are unchanged; unmatched leagues use [0, 0, 1]
+    with a warning.
+    """
+    tc = team_clusters.copy()
+    probabilities = tc[[0,1,2]].to_numpy(dtype=float)
+    smoothed = np.maximum(probabilities, 1e-8)
+    smoothed /= smoothed.sum(axis=1, keepdims=True)
+    log_ratios = np.log(smoothed[:,:2]) - np.log(smoothed[:,2:])
+    tc['league'] = tc['label'].str.rsplit('_', n=1).str[0]
+    max_season = team_clusters['season'].max()
+
+    target_mask = tc['league'].eq(targetl).fillna(False).to_numpy(dtype=bool)
+    europe = tc[target_mask]
+    rest = tc[~target_mask]
+    factors = europe.merge(rest, on=['team','season'], how='inner')
+    factors['weight'] = np.exp(0.75*(factors['season']-max_season))*(factors['P_x']+factors['P_y'])
+    weights = factors['weight'].to_numpy(dtype=float)
+
+    identity = np.vstack([np.eye(2), np.zeros(2)])
+    converted = probabilities.copy()
+    fitted = target_mask.copy()
+    for league, rows in factors.groupby('league_y'):
+        weights = rows['weight'].to_numpy(dtype=float)
+        weight_sum = weights.sum()
+        weights /= weight_sum
+        source = rows[['0_y','1_y','2_y']].to_numpy(dtype=float)
+        source = np.maximum(source, 1e-8)
+        source /= source.sum(axis=1, keepdims=True)
+        design = np.column_stack([np.log(source[:,:2]) - np.log(source[:,2:]), np.ones(len(rows))])
+        targets = rows[['0_x','1_x','2_x']].to_numpy(dtype=float)
+
+        def objective(params):
+            coefficients = params.reshape(3,2)
+            logits = np.column_stack([design @ coefficients, np.zeros(len(rows))])
+            log_predictions = logits - logsumexp(logits, axis=1, keepdims=True)
+            deviation = coefficients - identity
+            loss = -np.sum(weights[:,None] * targets * log_predictions) + 0.01*np.sum(deviation**2)
+            gradient = design.T @ (weights[:,None] * (softmax(logits, axis=1)-targets)[:,:2])
+            gradient += 0.02*deviation
+            return loss, gradient.ravel()
+
+        result = minimize(objective, identity.ravel(), method='L-BFGS-B', jac=True, options={'maxiter': 500, 'gtol': 1e-8, 'ftol': 1e-12})
+        if(not result.success or not np.isfinite(result.x).all()): raise RuntimeError(f"europe_conversions failed for {league}: {result.message}")
+        mask = tc['league'].eq(league).fillna(False).to_numpy(dtype=bool)
+        design = np.column_stack([log_ratios[mask], np.ones(mask.sum())])
+        logits = np.column_stack([design @ result.x.reshape(3,2), np.zeros(mask.sum())])
+        converted[mask] = softmax(logits, axis=1)
+        fitted[mask] = True
+
+    if (~fitted).any(): converted[~fitted] = [0,0,1]
+    tc[[0,1,2]] = converted
+    return tc
+
 def relevant_team_label(target_league,team_clusters):
     tc = team_clusters.copy()
     
-    if(target_league == 'Germany2'):
-        tc[0] = np.where(tc['label'].str.contains('Germany_'),1,tc[0])
-        tc[1] = np.where(tc['label'].str.contains('Germany_'),0,tc[1])
-        tc[2] = np.where(tc['label'].str.contains('Germany_'),0,tc[2])
-    elif(target_league == 'England2'):
-        tc[0] = np.where(tc['label'].str.contains('England_'),1,tc[0])
-        tc[1] = np.where(tc['label'].str.contains('England_'),0,tc[1])
-        tc[2] = np.where(tc['label'].str.contains('England_'),0,tc[2])
-        tc[0] = np.where(tc['label'].str.contains('England3_'),0,tc[0])
-        tc[1] = np.where(tc['label'].str.contains('England3_'),0,tc[1])
-        tc[2] = np.where(tc['label'].str.contains('England3_'),1,tc[2])
-        tc[0] = np.where(tc['label'].str.contains('England4_'),0,tc[0])
-        tc[1] = np.where(tc['label'].str.contains('England4_'),0,tc[1])
-        tc[2] = np.where(tc['label'].str.contains('England4_'),1,tc[2])
-    elif(target_league == 'England3'):
-        tc[0] = np.where(tc['label'].str.contains('England_'),1,tc[0])
-        tc[1] = np.where(tc['label'].str.contains('England_'),0,tc[1])
-        tc[2] = np.where(tc['label'].str.contains('England_'),0,tc[2])
-        tc[0] = np.where(tc['label'].str.contains('England2_'),1,tc[0])
-        tc[1] = np.where(tc['label'].str.contains('England2_'),0,tc[1])
-        tc[2] = np.where(tc['label'].str.contains('England2_'),0,tc[2])
-        tc[0] = np.where(tc['label'].str.contains('England4_'),0,tc[0])
-        tc[1] = np.where(tc['label'].str.contains('England4_'),0,tc[1])
-        tc[2] = np.where(tc['label'].str.contains('England4_'),1,tc[2])
-    elif(target_league == 'England4'):
-        tc[0] = np.where(tc['label'].str.contains('England_'),1,tc[0])
-        tc[1] = np.where(tc['label'].str.contains('England_'),0,tc[1])
-        tc[2] = np.where(tc['label'].str.contains('England_'),0,tc[2])
-        tc[0] = np.where(tc['label'].str.contains('England2_'),1,tc[0])
-        tc[1] = np.where(tc['label'].str.contains('England2_'),0,tc[1])
-        tc[2] = np.where(tc['label'].str.contains('England2_'),0,tc[2])
-        tc[0] = np.where(tc['label'].str.contains('England3_'),1,tc[0])
-        tc[1] = np.where(tc['label'].str.contains('England3_'),0,tc[1])
-        tc[2] = np.where(tc['label'].str.contains('England3_'),0,tc[2])
-    elif(target_league == 'Germany'):
-        tc[0] = np.where(tc['label'].str.contains('Germany2_'),0,tc[0])
-        tc[1] = np.where(tc['label'].str.contains('Germany2_'),0,tc[1])
-        tc[2] = np.where(tc['label'].str.contains('Germany2_'),1,tc[2])
-    elif(target_league == 'England'):
-        tc[0] = np.where(tc['label'].str.contains('England2_'),0,tc[0])
-        tc[1] = np.where(tc['label'].str.contains('England2_'),0,tc[1])
-        tc[2] = np.where(tc['label'].str.contains('England2_'),1,tc[2])
-        tc[0] = np.where(tc['label'].str.contains('England3_'),0,tc[0])
-        tc[1] = np.where(tc['label'].str.contains('England3_'),0,tc[1])
-        tc[2] = np.where(tc['label'].str.contains('England3_'),1,tc[2])
-        tc[0] = np.where(tc['label'].str.contains('England4_'),0,tc[0])
-        tc[1] = np.where(tc['label'].str.contains('England4_'),0,tc[1])
-        tc[2] = np.where(tc['label'].str.contains('England4_'),1,tc[2])
+    if(target_league == 'Europe'):
+        tc = europe_conversions(target_league,tc)
+        
+        tc[0] = np.where(tc['label'].str.contains('Europe2_'),0,tc[0])
+        tc[1] = np.where(tc['label'].str.contains('Europe2_'),0,tc[1])
+        tc[2] = np.where(tc['label'].str.contains('Europe2_'),1,tc[2])
+        
+    elif(target_league == 'Europe2'):
+        tc = europe_conversions(target_league,tc)
+        
+        tc[0] = np.where(tc['label'].str.contains('Europe_'),1,tc[0])
+        tc[1] = np.where(tc['label'].str.contains('Europe_'),0,tc[1])
+        tc[2] = np.where(tc['label'].str.contains('Europe_'),0,tc[2])
+        
     else:
-        tc[0] = np.where(tc['label'].str.contains(f'{target_league}_'),tc[0],0)
-        tc[1] = np.where(tc['label'].str.contains(f'{target_league}_'),tc[1],0)
-        tc[2] = np.where(tc['label'].str.contains(f'{target_league}_'),tc[2],1)
+        #non europe leagues
+        tc['league'] = tc['label'].str[:-2]
+        tc = tc[~tc['league'].isin(['Europe','Europe2'])]
+        if(target_league == 'Germany2'):
+            tc[0] = np.where(tc['label'].str.contains('Germany_'),1,tc[0])
+            tc[1] = np.where(tc['label'].str.contains('Germany_'),0,tc[1])
+            tc[2] = np.where(tc['label'].str.contains('Germany_'),0,tc[2])
+        elif(target_league == 'England2'):
+            tc[0] = np.where(tc['label'].str.contains('England_'),1,tc[0])
+            tc[1] = np.where(tc['label'].str.contains('England_'),0,tc[1])
+            tc[2] = np.where(tc['label'].str.contains('England_'),0,tc[2])
+            tc[0] = np.where(tc['label'].str.contains('England3_'),0,tc[0])
+            tc[1] = np.where(tc['label'].str.contains('England3_'),0,tc[1])
+            tc[2] = np.where(tc['label'].str.contains('England3_'),1,tc[2])
+            tc[0] = np.where(tc['label'].str.contains('England4_'),0,tc[0])
+            tc[1] = np.where(tc['label'].str.contains('England4_'),0,tc[1])
+            tc[2] = np.where(tc['label'].str.contains('England4_'),1,tc[2])
+        elif(target_league == 'England3'):
+            tc[0] = np.where(tc['label'].str.contains('England_'),1,tc[0])
+            tc[1] = np.where(tc['label'].str.contains('England_'),0,tc[1])
+            tc[2] = np.where(tc['label'].str.contains('England_'),0,tc[2])
+            tc[0] = np.where(tc['label'].str.contains('England2_'),1,tc[0])
+            tc[1] = np.where(tc['label'].str.contains('England2_'),0,tc[1])
+            tc[2] = np.where(tc['label'].str.contains('England2_'),0,tc[2])
+            tc[0] = np.where(tc['label'].str.contains('England4_'),0,tc[0])
+            tc[1] = np.where(tc['label'].str.contains('England4_'),0,tc[1])
+            tc[2] = np.where(tc['label'].str.contains('England4_'),1,tc[2])
+        elif(target_league == 'England4'):
+            tc[0] = np.where(tc['label'].str.contains('England_'),1,tc[0])
+            tc[1] = np.where(tc['label'].str.contains('England_'),0,tc[1])
+            tc[2] = np.where(tc['label'].str.contains('England_'),0,tc[2])
+            tc[0] = np.where(tc['label'].str.contains('England2_'),1,tc[0])
+            tc[1] = np.where(tc['label'].str.contains('England2_'),0,tc[1])
+            tc[2] = np.where(tc['label'].str.contains('England2_'),0,tc[2])
+            tc[0] = np.where(tc['label'].str.contains('England3_'),1,tc[0])
+            tc[1] = np.where(tc['label'].str.contains('England3_'),0,tc[1])
+            tc[2] = np.where(tc['label'].str.contains('England3_'),0,tc[2])
+        elif(target_league == 'Germany'):
+            tc[0] = np.where(tc['label'].str.contains('Germany2_'),0,tc[0])
+            tc[1] = np.where(tc['label'].str.contains('Germany2_'),0,tc[1])
+            tc[2] = np.where(tc['label'].str.contains('Germany2_'),1,tc[2])
+        elif(target_league == 'England'):
+            tc[0] = np.where(tc['label'].str.contains('England2_'),0,tc[0])
+            tc[1] = np.where(tc['label'].str.contains('England2_'),0,tc[1])
+            tc[2] = np.where(tc['label'].str.contains('England2_'),1,tc[2])
+            tc[0] = np.where(tc['label'].str.contains('England3_'),0,tc[0])
+            tc[1] = np.where(tc['label'].str.contains('England3_'),0,tc[1])
+            tc[2] = np.where(tc['label'].str.contains('England3_'),1,tc[2])
+            tc[0] = np.where(tc['label'].str.contains('England4_'),0,tc[0])
+            tc[1] = np.where(tc['label'].str.contains('England4_'),0,tc[1])
+            tc[2] = np.where(tc['label'].str.contains('England4_'),1,tc[2])
+        else:
+            tc[0] = np.where(tc['label'].str.contains(f'{target_league}_'),tc[0],0)
+            tc[1] = np.where(tc['label'].str.contains(f'{target_league}_'),tc[1],0)
+            tc[2] = np.where(tc['label'].str.contains(f'{target_league}_'),tc[2],1)
     
     teams_list = tc[tc['label'].str.contains(f"{target_league}_")]
     max_season = teams_list['season'].max()
@@ -654,6 +732,9 @@ def relevant_team_label(target_league,team_clusters):
     #tc_pivot = tc.pivot_table(index='team',columns='num',values='weight',aggfunc='sum')
     tc_pivot = tc.pivot_table(index='team',values=[0,1,2],aggfunc='sum')
     tc_pivot = tc_pivot.fillna(0)
+    tc_pivot = tc_pivot.div(tc_pivot.sum(axis=1), axis=0)
+    #rebalancing after removing negatives for europe
+    tc_pivot[[0,1,2]] = tc_pivot[[0,1,2]].clip(lower=0,upper=1)
     tc_pivot = tc_pivot.div(tc_pivot.sum(axis=1), axis=0)
     tc_pivot = tc_pivot.reset_index()
     return tc_pivot
@@ -852,8 +933,7 @@ def player_target_credits(players, training_teams, model, target):
 
         percentages = ['long_success%','short_success%','long_bias','shots_target%','shots_blocked%',
                        'dribble_win%','tackle_success%','aerial_win%']
-        for stat in percentages:
-            reference[stat] = reference_stats[stat]
+        for stat in percentages: reference[stat] = reference_stats[stat]
 
         keepers = reference['positionText'].eq('Goalkeeper')
         keeper_minutes = reference.loc[keepers, 'MPG'].sum()
@@ -881,8 +961,7 @@ def player_target_credits(players, training_teams, model, target):
         swap = (pinned * masks) @ (A - R)
         reference_totals, actual_totals = pinned @ R, pinned @ A
         # Per player: reference_with_player, reference, actual, actual_without_player.
-        contexts = np.stack([reference_totals + swap, reference_totals,
-                             actual_totals, actual_totals - swap], axis=1).reshape(-1, len(_TEAM_COUNT_COLUMNS))
+        contexts = np.stack([reference_totals + swap, reference_totals,actual_totals, actual_totals - swap], axis=1).reshape(-1, len(_TEAM_COUNT_COLUMNS))
         all_totals = np.vstack([minutes @ R, minutes @ A, contexts])/90
         X_batch = features_from_totals(all_totals)
         evaluation_minutes = np.full((len(player_ids), 4), 90.0)
@@ -897,12 +976,10 @@ def player_target_credits(players, training_teams, model, target):
         player_predictions = predictions[2:].reshape(len(player_ids), 4)
         
         # Express 90-minute evaluation impacts at each player's original minutes.
-        standalone = (player_predictions[:, 0] - player_predictions[:, 1]) * (
-            player_minutes/evaluation_minutes[:, 0])
+        standalone = (player_predictions[:, 0] - player_predictions[:, 1]) * (player_minutes/evaluation_minutes[:, 0])
         
         # Player's effect in their actual team.
-        actual_context = (player_predictions[:, 2] - player_predictions[:, 3]) * (
-            player_minutes/evaluation_minutes[:, 2])
+        actual_context = (player_predictions[:, 2] - player_predictions[:, 3]) * (player_minutes/evaluation_minutes[:, 2])
         
         # Approximate Shapley using the two endpoint contexts.
         approximate_marginal = 0.5 * (standalone + actual_context)
@@ -932,17 +1009,13 @@ def player_target_credits(players, training_teams, model, target):
                 share = mins/player_minutes[i]
                 records.append({'playerId': pid, 'team': team, 'positionText': position, 'cluster': cluster, 'minutes': mins,
                                 'actual_credit': allocated_credit[i]*share, 'above_reference': marginal[i]*share,
-                                'residual_credit': residual_credit[i]*share,
-                                'standalone_credit': standalone_credit[i]*share,
+                                'residual_credit': residual_credit[i]*share, 'standalone_credit': standalone_credit[i]*share,
                                 'standalone_impact': standalone[i]*share})
 
-        team_records.append({'team': team, f'Pred_{target}': team_prediction,
-                             f'Reconstructed_{target}': reconstructed,
-                             'allocation_residual': allocation_residual})
+        team_records.append({'team': team, f'Pred_{target}': team_prediction,f'Reconstructed_{target}': reconstructed,'allocation_residual': allocation_residual})
 
     detail = pd.DataFrame(records)
-    if(detail.empty):
-        raise ValueError("No players to evaluate")
+    if(detail.empty): raise ValueError("No players to evaluate")
 
     position_groups = detail.groupby('positionText', sort=False)
     position_minutes = position_groups['minutes'].transform('sum')
@@ -959,12 +1032,12 @@ def player_target_credits(players, training_teams, model, target):
         detail[f'{prefix}_role_adjusted_credit'] = detail[credit] - detail['minutes']*role_mean
 
     # One output row per unique playerId, including players appearing for multiple teams.
-    result = detail.groupby('playerId', sort=False)[['minutes','actual_credit','above_reference',
-                                                    'residual_credit','standalone_credit','standalone_impact']].sum()
+    result = detail.groupby('playerId', sort=False)[['minutes','actual_credit','above_reference','residual_credit','standalone_credit','standalone_impact']].sum()
     result[f'{target}_per_min'] = result['actual_credit']/result['minutes']
     result[f'{target}_above_ref_per_min'] = result['above_reference']/result['minutes']
     result[f'{target}_standalone_per_min'] = result['standalone_credit']/result['minutes']
     result[f'{target}_standalone_impact_per_min'] = result['standalone_impact']/result['minutes']
+    
     for prefix in [target, f'{target}_standalone']:
         adjusted = detail.groupby('playerId', sort=False)[f'{prefix}_position_adjusted_credit'].sum()
         result[f'{prefix}_position_adjusted_per_min'] = adjusted/result['minutes']
@@ -1029,7 +1102,7 @@ def mins_adjustment(df,game_level):
             p_target_mins = df_pivot.loc[df_pivot[key]==p,'MPG'].sum()
             others['play_rank'] = (others['play']*others['MPG']).rank(ascending=False, method='dense')
             #outfielders mins need to be decayed less aggressively
-            others['MPG'] *= others['play'] * pow(.98,others['play_rank']-1) #0.98/.95
+            others['MPG'] *= others['play'] * pow(.97,others['play_rank']-1) #0.98/.95
             #print(p,p_target_mins,others)
             if(p_target_mins>len(others)*85): p_target_mins = len(others)*85
             exp = 1
@@ -1525,6 +1598,7 @@ def player_availability(target_league,league_player_stats,full_names_list,ignore
     injuries_df["status"] = np.where(injuries_df["dt"] <= nearest_sunday, 0.75, injuries_df["status"])
     injuries_df["status"] = np.where(injuries_df["dt"].isna(), 0.5, injuries_df["status"])
     injuries_df['status'] = np.where((injuries_df['Injury']=='Cruciate ligame')&(injuries_df["dt"].isna()),0.001,injuries_df["status"])
+    injuries_df['status'] = np.where((injuries_df['Injury']=='Not eligible to')&(injuries_df["dt"].isna()),0.001,injuries_df["status"])
     injuries_df = injuries_df.drop_duplicates(subset='Player')
     
     #removing accents from names
@@ -1575,6 +1649,7 @@ def player_availability(target_league,league_player_stats,full_names_list,ignore
     injuries_df.loc[injuries_df['clean_name']=="Jones El-Abdellaoui",'clean_name'] = 'Jones El Abdellaoui'
     injuries_df.loc[injuries_df['clean_name']=="Manuel Sanchez",'clean_name'] = 'Manu Sanchez'
     injuries_df.loc[injuries_df['clean_name']=="Zaid Abner Romero",'clean_name'] = 'Zaid Romero'
+    injuries_df.loc[injuries_df['clean_name']=="M. Junior Yalcouye",'clean_name'] = 'Malick Yalcouye'
     #merge
     league_player_stats = league_player_stats.merge(injuries_df[['clean_name','status']], on='clean_name', how='outer')
     league_player_stats['status'] = league_player_stats['status'].fillna(1)
@@ -1585,12 +1660,8 @@ def player_availability(target_league,league_player_stats,full_names_list,ignore
     league_player_stats = league_player_stats[~league_player_stats['team'].isna()]
     
     #manual position chnages for corner cases
-    league_player_stats.loc[league_player_stats['playerId']==300447,'positionText'] = 'Forward'     #Raphinha
-    league_player_stats.loc[league_player_stats['playerId']==498798,'positionText'] = 'Forward'     #Gonzalo García
-    league_player_stats.loc[league_player_stats['playerId']==429556,'positionText'] = 'Forward'     #Emersonn
     league_player_stats.loc[league_player_stats['playerId']==495260,'positionText'] = 'Forward'     #Patrick Dorgu
-    league_player_stats.loc[league_player_stats['playerId']==481154,'positionText'] = 'Defender'    #Marco Palestra
-    league_player_stats.loc[league_player_stats['playerId']==426050,'positionText'] = 'Forward'     #Nic Jackson
+    league_player_stats.loc[league_player_stats['playerId']==238916,'positionText'] = 'Forward'     #Mikel Merino
     
     if(ignore_flag == 1): 
         league_player_stats['status'] = 1
@@ -1637,7 +1708,7 @@ project_league = 'England'
 league_player_stats,tc = projections_target_league(project_league,_regressed_stats,_player_bio,_league_strength,_stat_aging,_team_clusters,season)
 
 #%% correct player positions and apply injury news
-league_player_stats = correct_player_positions(league_player_stats,0.1) #threshold to change player position for a subcluster
+league_player_stats = correct_player_positions(league_player_stats,0.2) #threshold to change player position for a subcluster
 league_player_stats,_unmatched_names,injuries_df = player_availability(project_league,league_player_stats,_regressed_stats.copy(),0) #1-injuries off
 
 #%% game level results
@@ -1646,7 +1717,7 @@ league_player_stats,_unmatched_names,injuries_df = player_availability(project_l
 #player_value = player_valuation(project_league,league_player_stats)
 #player_value_avg_team = player_valuation_average_team(project_league,league_player_stats)
 
-standings,match_summary,player_value = game_engine(13,project_league,league_player_stats,_regressed_stats,0) #gameweek, use custom lineups
+standings,match_summary,player_value = game_engine(15,project_league,league_player_stats,_regressed_stats,0) #gameweek, use custom lineups
 
-#standings,match_summary = tournament_engine(18,46,project_league,league_player_stats,0)
+#standings,match_summary = tournament_engine(15,38,project_league,league_player_stats,0)
 #probability = multiple_sims(project_league,match_summary,10000)
