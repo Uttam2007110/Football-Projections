@@ -1778,10 +1778,10 @@ def team_stats_regresion(analysis,target,split_season):
 #%% extract data
 path = 'C:/Users/Subramanya.Ganti/Downloads/Sports/football/whoscored'
 #path = 'C:/Users/uttam/Desktop/Sports/football/whoscored'
-league = 'England2'
+league = 'England3'
 season_start = 2027
 season_end = 2027
-update_file = 0
+update_file = 1
 
 #all_tables = teams_data(108,5,10732,24500,"italy-serie-a-2025-2026",argv=sys.argv[1:])
 #all_player_tables = players_data(108,5,10732,24500,"italy-serie-a-2025-2026",argv=sys.argv[1:])

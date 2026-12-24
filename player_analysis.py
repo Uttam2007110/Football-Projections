@@ -517,7 +517,7 @@ def regression_player_full(full_player_stats,league_strength,season):
                   'tackle_success%','aerial_win%','PssA']
 
     #!!!usually 7-8, decide proper upper limit
-    def best_gmm(data, min_k=4, max_k=6, max_rows=4000, patience=2, random_state=0):
+    def best_gmm(data, min_k=6, max_k=11, max_rows=4000, patience=2, random_state=0):
         #Choose the cluster count by BIC (linear in n) on a subsample, stopping once BIC keeps worsening
         rng = np.random.default_rng(random_state)
         sample = data[rng.choice(len(data), max_rows, replace=False)] if len(data) > max_rows else data
@@ -1308,8 +1308,8 @@ def player_valuation_average_team(target_league, league_player_stats, formation=
     base_totals = base_counts.sum().to_numpy()
     # Swap one average player of the same positionText for the evaluated player.
     swapped_totals = base_totals - position_counts.loc[players['positionText']].to_numpy() + player_counts
-    features = totals_to_features(pd.DataFrame(np.vstack([base_totals, swapped_totals]),
-                                               columns=_TEAM_COUNT_COLUMNS)).astype(float)
+    features = totals_to_features(pd.DataFrame(np.vstack([base_totals, swapped_totals]),columns=_TEAM_COUNT_COLUMNS)).astype(float)
+    
     if(not np.isfinite(features.to_numpy()).all()):
         bad = features.columns[~np.isfinite(features.to_numpy()).all(axis=0)].tolist()
         raise ValueError(f"Non-finite aggregated team inputs: {bad}")
@@ -1358,6 +1358,8 @@ def home_advantage(target_league):
     elif(target_league == 'Portugal'): home_f=1.08; away_f=.92
     elif(target_league == 'USA'): home_f=1.13; away_f=.87
     elif(target_league == 'Brazil'): home_f=1.15; away_f=.85
+    elif(target_league == 'Europe'): home_f=1.1; away_f=.9
+    elif(target_league == 'Europe2'): home_f=1.12; away_f=.88
     else: home_f=1.15; away_f=.85
     return home_f,away_f
 
@@ -1650,6 +1652,8 @@ def player_availability(target_league,league_player_stats,full_names_list,ignore
     injuries_df.loc[injuries_df['clean_name']=="Manuel Sanchez",'clean_name'] = 'Manu Sanchez'
     injuries_df.loc[injuries_df['clean_name']=="Zaid Abner Romero",'clean_name'] = 'Zaid Romero'
     injuries_df.loc[injuries_df['clean_name']=="M. Junior Yalcouye",'clean_name'] = 'Malick Yalcouye'
+    injuries_df.loc[injuries_df['clean_name']=="Matthew O'Riley",'clean_name'] = "Matt O'Riley"
+    injuries_df.loc[injuries_df['clean_name']=="Oli McBurnie",'clean_name'] = "Oliver McBurnie"
     #merge
     league_player_stats = league_player_stats.merge(injuries_df[['clean_name','status']], on='clean_name', how='outer')
     league_player_stats['status'] = league_player_stats['status'].fillna(1)
@@ -1704,7 +1708,7 @@ _stat_aging = aging_effects(_player_stats)
 _regressed_stats = regression_player_full(_player_stats,_league_strength,season)
 
 #%% league forecasts
-project_league = 'England'
+project_league = 'Belgium'
 league_player_stats,tc = projections_target_league(project_league,_regressed_stats,_player_bio,_league_strength,_stat_aging,_team_clusters,season)
 
 #%% correct player positions and apply injury news
@@ -1717,7 +1721,7 @@ league_player_stats,_unmatched_names,injuries_df = player_availability(project_l
 #player_value = player_valuation(project_league,league_player_stats)
 #player_value_avg_team = player_valuation_average_team(project_league,league_player_stats)
 
-standings,match_summary,player_value = game_engine(15,project_league,league_player_stats,_regressed_stats,0) #gameweek, use custom lineups
+standings,match_summary,player_value = game_engine(16,project_league,league_player_stats,_regressed_stats,0) #gameweek, use custom lineups
 
-#standings,match_summary = tournament_engine(15,38,project_league,league_player_stats,0)
+#standings,match_summary = tournament_engine(17,38,project_league,league_player_stats,0)
 #probability = multiple_sims(project_league,match_summary,10000)
